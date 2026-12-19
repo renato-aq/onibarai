@@ -16,7 +16,7 @@ mod attack;
 mod input;
 
 use animation::PlayerAnimationPlugin;
-use attack::{AttackState, PlayerAttackPlugin};
+use attack::{AttackState, PlayerAttackPlugin, attack_sensor};
 use input::{Dodge, Jump, Move, PlayerInputPlugin, player_actions};
 
 /// Plugin do jogador: cria o personagem, o faz andar, pular e esquivar com o controle do Tnua,
@@ -33,7 +33,7 @@ impl Plugin for PlayerPlugin {
             PlayerInputPlugin,
             // animações do modelo (parado, correndo e rolando na esquiva)
             PlayerAnimationPlugin,
-            // ataque com recarga (por enquanto só registra no log)
+            // ataque com recarga, que dá dano no que estiver na frente
             PlayerAttackPlugin,
         ))
         .add_systems(Startup, spawn_player)
@@ -154,13 +154,17 @@ fn spawn_player(
         Transform::from_xyz(0.0, 4.0, 0.0),
         // sem malha, o jogador precisa da `Visibility` para o filho visível herdar dela
         Visibility::default(),
-        // o modelo é filho, só visual: segue a posição e o giro do jogador
-        children![(
-            WorldAssetRoot(model),
-            Transform::from_xyz(0.0, MODEL_OFFSET_Y, 0.0)
-                .with_rotation(Quat::from_rotation_y(MODEL_ROTATION_Y))
-                .with_scale(Vec3::splat(MODEL_SCALE)),
-        )],
+        children![
+            // o modelo é filho, só visual: segue a posição e o giro do jogador
+            (
+                WorldAssetRoot(model),
+                Transform::from_xyz(0.0, MODEL_OFFSET_Y, 0.0)
+                    .with_rotation(Quat::from_rotation_y(MODEL_ROTATION_Y))
+                    .with_scale(Vec3::splat(MODEL_SCALE)),
+            ),
+            // o sensor do golpe, na frente do jogador
+            attack_sensor(),
+        ],
     ));
 }
 
