@@ -2,10 +2,14 @@ use bevy::prelude::*;
 use bevy_enhanced_input::prelude::*;
 
 mod camera;
+mod combat;
+mod dummy;
 mod player;
 mod world;
 
 use camera::CameraPlugin;
+use combat::CombatPlugin;
+use dummy::TrainingDummyPlugin;
 use player::PlayerPlugin;
 use world::WorldPlugin;
 
@@ -20,6 +24,12 @@ fn main() {
         }))
         // plugins de terceiros usados por mais de um domínio; vêm antes dos nossos
         .add_plugins(EnhancedInputPlugin)
-        .add_plugins((WorldPlugin, CameraPlugin, PlayerPlugin))
+        .add_plugins((
+            WorldPlugin,
+            CameraPlugin,
+            PlayerPlugin,
+            CombatPlugin,
+            TrainingDummyPlugin,
+        ))
         .run();
 }

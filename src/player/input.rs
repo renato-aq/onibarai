@@ -32,6 +32,11 @@ pub(super) struct Jump;
 #[action_output(bool)]
 pub(super) struct Dodge;
 
+/// Atacar: botão (apertado ou não).
+#[derive(InputAction)]
+#[action_output(bool)]
+pub(super) struct Attack;
+
 /// As ações do jogador e suas teclas, para colocar na entidade do jogador.
 pub(super) fn player_actions() -> impl Bundle {
     related!(Actions<Player>[
@@ -52,6 +57,10 @@ pub(super) fn player_actions() -> impl Bundle {
         (
             Action::<Dodge>::new(),
             related!(Bindings[Binding::from(KeyCode::ShiftLeft)]),
+        ),
+        (
+            Action::<Attack>::new(),
+            related!(Bindings[Binding::from(MouseButton::Left)]),
         ),
     ])
 }
