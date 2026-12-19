@@ -7,7 +7,7 @@ use bevy::world_serialization::WorldInstanceReady;
 use bevy_tnua::prelude::*;
 
 use super::attack::AttackStarted;
-use super::{ControlScheme, ControlSchemeActionDiscriminant, MODEL_PATH, Player};
+use super::{ControlScheme, ControlSchemeActionDiscriminant, DODGE_DURATION, MODEL_PATH, Player};
 
 /// Plugin das animações do jogador: `Idle` parado, `Run` andando, `Roll` na esquiva e
 /// `Sword_Attack` no ataque.
@@ -56,10 +56,12 @@ const TRANSITION_DURATION: Duration = Duration::from_millis(200);
 /// com o dash ou com o clique.
 const ONE_SHOT_TRANSITION_DURATION: Duration = Duration::from_millis(50);
 
-/// Velocidade de reprodução do `Roll`. O clipe tem 1,0 s e o dash dura ~0,25 s: no dobro da
-/// velocidade a rolagem leva 0,5 s, termina pouco depois do dash e antes da recarga (0,6 s)
-/// liberar a próxima esquiva. Mais rápido que isso a rolagem fica corrida demais.
-const ROLL_SPEED: f32 = 2.0;
+/// Duração do clipe `Roll` no arquivo, em segundos.
+const ROLL_CLIP_SECONDS: f32 = 1.0;
+
+/// Velocidade de reprodução do `Roll`: a rolagem dura exatamente a esquiva (`DODGE_DURATION`,
+/// 0,5 s, o dobro da velocidade), tempo em que o jogador também não ataca.
+const ROLL_SPEED: f32 = ROLL_CLIP_SECONDS / DODGE_DURATION.as_secs_f32();
 
 /// Velocidade de reprodução do `Sword_Attack`. O clipe tem 0,83 s e a recarga do ataque é de
 /// 0,6 s: precisa de pelo menos 0,83 / 0,6 ≈ 1,39. Em 1,5 o golpe leva ~0,56 s e termina antes
@@ -137,8 +139,8 @@ fn start_animation(
 
 /// Quando um ataque começa, toca o `Sword_Attack` uma vez. Roda no `PreUpdate`, junto com o
 /// evento; o `choose_animation` do `Update` depois o deixa terminar.
-/// Se uma esquiva começar durante o golpe, o `Roll` toma o lugar (e vice-versa): vale sempre a
-/// animação que começou por último.
+/// Se uma esquiva começar durante o golpe, o `Roll` toma o lugar; o contrário não acontece,
+/// porque no meio da esquiva o ataque não começa.
 fn play_attack(
     _attack: On<AttackStarted>,
     animations: Res<PlayerAnimations>,

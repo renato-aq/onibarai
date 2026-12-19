@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_enhanced_input::prelude::*;
 
+use super::Dodging;
 use super::input::Attack;
 use crate::combat::{Damage, Health};
 
@@ -115,7 +116,7 @@ fn tick_attack(mut query: Query<&mut AttackState>, time: Res<Time>) {
 /// câmera trava o cursor de novo: no clique que trava o cursor ele ainda está solto, e não ataca.
 fn start_attack(
     start: On<Start<Attack>>,
-    mut query: Query<&mut AttackState>,
+    mut query: Query<(&mut AttackState, &Dodging)>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
@@ -127,10 +128,11 @@ fn start_attack(
         return;
     }
     // o alvo do evento é a entidade do contexto, ou seja, o próprio jogador
-    let Ok(mut attack) = query.get_mut(start.context) else {
+    let Ok((mut attack, dodging)) = query.get_mut(start.context) else {
         return;
     };
-    if !attack.cooldown.is_finished() {
+    // no meio da esquiva o clique é ignorado: não ataca nem começa a recarga
+    if dodging.is_rolling() || !attack.cooldown.is_finished() {
         return;
     }
     attack.cooldown.reset();
