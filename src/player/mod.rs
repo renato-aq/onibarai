@@ -61,6 +61,32 @@ enum ControlScheme {
 #[derive(Component)]
 struct DodgeCooldown(Timer);
 
+/// Esquiva em andamento: conta `DODGE_DURATION` a partir do começo do dash. Enquanto não
+/// termina, o personagem está rolando e não ataca.
+#[derive(Component)]
+struct Dodging {
+    timer: Timer,
+    /// se no frame anterior o dash estava ativo, para perceber quando ele começa
+    was_dashing: bool,
+}
+
+impl Dodging {
+    /// Estado inicial: sem esquiva em andamento.
+    fn new() -> Self {
+        let mut timer = Timer::new(DODGE_DURATION, TimerMode::Once);
+        timer.finish();
+        Self {
+            timer,
+            was_dashing: false,
+        }
+    }
+
+    /// Se o personagem ainda está no meio da esquiva.
+    fn is_rolling(&self) -> bool {
+        !self.timer.is_finished()
+    }
+}
+
 // tamanho da cápsula: raio 0.5 e 1.0 de parte reta, 2.0 de altura no total
 const CAPSULE_RADIUS: f32 = 0.5;
 const CAPSULE_LENGTH: f32 = 1.0;
@@ -93,6 +119,10 @@ const DODGE_SPEED: f32 = 20.0;
 
 /// Tempo de recarga depois de uma esquiva.
 const DODGE_COOLDOWN: Duration = Duration::from_millis(600);
+
+/// Quanto tempo a esquiva ocupa o personagem, a partir do começo do dash: é a duração da
+/// rolagem (a animação usa este valor) e, durante ela, não dá para atacar.
+const DODGE_DURATION: Duration = Duration::from_millis(500);
 
 /// Cria o jogador: o Warrior, com uma cápsula invisível de colisor, que nasce no alto e cai até o chão.
 fn spawn_player(
@@ -146,6 +176,7 @@ fn spawn_player(
         // sensor que procura o chão embaixo do personagem
         TnuaAvian3dSensorShape(Collider::cylinder(CAPSULE_RADIUS - 0.01, 0.0)),
         DodgeCooldown(dodge_cooldown),
+        Dodging::new(),
         // recarga e tempo desde o último ataque
         AttackState::new(),
         // as ações de input e suas teclas
@@ -232,6 +263,7 @@ fn dodge(
             &mut TnuaController<ControlScheme>,
             &Transform,
             &mut DodgeCooldown,
+            &mut Dodging,
         ),
         With<Player>,
     >,
@@ -241,15 +273,22 @@ fn dodge(
     camera: Query<&Transform, (With<Camera3d>, Without<Player>)>,
     time: Res<Time>,
 ) {
-    let Ok((mut controller, transform, mut cooldown)) = query.single_mut() else {
+    let Ok((mut controller, transform, mut cooldown, mut dodging)) = query.single_mut() else {
         return;
     };
+    let dashing = controller.action_discriminant() == Some(ControlSchemeActionDiscriminant::Dash);
     // enquanto o dash acontece o timer fica zerado: a recarga conta a partir do fim da esquiva
-    if controller.action_discriminant() == Some(ControlSchemeActionDiscriminant::Dash) {
+    if dashing {
         cooldown.0.reset();
     } else {
         cooldown.0.tick(time.delta());
     }
+    // a esquiva conta a partir do começo do dash, no mesmo frame em que a rolagem começa
+    if dashing && !dodging.was_dashing {
+        dodging.timer.reset();
+    }
+    dodging.was_dashing = dashing;
+    dodging.timer.tick(time.delta());
 
     if !**dodge.into_inner() {
         return;
