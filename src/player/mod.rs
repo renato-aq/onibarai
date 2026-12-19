@@ -88,6 +88,8 @@ fn spawn_player(
         MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
         // corpo dinâmico: sofre gravidade e colisões
         RigidBody::Dynamic,
+        // suaviza a posição entre os passos fixos da física, para a câmera não tremer
+        TransformInterpolation,
         // colisor do mesmo tamanho da malha
         Collider::capsule(CAPSULE_RADIUS, CAPSULE_LENGTH),
         // trava a rotação para o personagem não tombar, mas deixa virar em torno do Y
