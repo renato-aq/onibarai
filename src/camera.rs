@@ -4,7 +4,8 @@ use bevy_enhanced_input::prelude::*;
 
 use crate::player::Player;
 
-/// Plugin da câmera: uma câmera em terceira pessoa que segue o jogador e gira com o mouse.
+/// Plugin da câmera: uma câmera em terceira pessoa que segue o jogador, gira com o mouse e
+/// aproxima ou afasta com a roda do mouse.
 /// Também cuida do cursor: escondido e travado na janela enquanto se joga.
 /// O `EnhancedInputPlugin` é adicionado no `main.rs`, antes deste.
 pub struct CameraPlugin;
@@ -16,7 +17,11 @@ impl Plugin for CameraPlugin {
             .add_systems(Startup, (setup_camera, lock_cursor))
             .add_systems(
                 Update,
-                (toggle_cursor, orbit_camera.run_if(cursor_locked)).chain(),
+                (
+                    toggle_cursor,
+                    (orbit_camera, zoom_camera).run_if(cursor_locked),
+                )
+                    .chain(),
             )
             // no `PostUpdate`, a física e o Tnua (no passo fixo) e a suavização do Avian já
             // rodaram; e antes da propagação, para a `GlobalTransform` da câmera sair neste frame
@@ -27,7 +32,7 @@ impl Plugin for CameraPlugin {
     }
 }
 
-/// Câmera que orbita o jogador a uma distância fixa, olhando para ele.
+/// Câmera que orbita o jogador, olhando para ele, a uma distância ajustável pela roda do mouse.
 #[derive(Component)]
 struct ThirdPersonCamera {
     /// Distância da câmera até o ponto para onde ela olha, em metros.
@@ -45,8 +50,24 @@ struct ThirdPersonCamera {
 #[action_output(Vec2)]
 struct Orbit;
 
-/// Distância da câmera até o jogador, em metros.
+/// Aproximar ou afastar a câmera: eixo 1D com a rolagem vertical da roda do mouse, em linhas
+/// (positivo = rolar para a frente).
+#[derive(InputAction)]
+#[action_output(f32)]
+struct Zoom;
+
+/// Distância inicial da câmera até o jogador, em metros.
 const CAMERA_DISTANCE: f32 = 9.0;
+
+/// Limites da distância da câmera, em metros.
+const MIN_DISTANCE: f32 = 3.0;
+const MAX_DISTANCE: f32 = 12.0;
+
+/// Quanto a câmera aproxima ou afasta por linha da roda do mouse (um "clique"), em metros.
+const ZOOM_SPEED: f32 = 1.0;
+
+/// Altura mínima da câmera acima do chão (y = 0), em metros.
+const MIN_HEIGHT_ABOVE_FLOOR: f32 = 0.2;
 
 /// Altura do ponto para onde a câmera olha, acima do centro do jogador, em metros.
 const LOOK_AT_HEIGHT: f32 = 0.5;
@@ -54,7 +75,9 @@ const LOOK_AT_HEIGHT: f32 = 0.5;
 /// Quanto a câmera gira por pixel de movimento do mouse, em radianos.
 const MOUSE_SENSITIVITY: f32 = 0.003;
 
-/// Limites do pitch, em graus: abaixo disso a câmera entraria no chão, acima viraria de ponta-cabeça.
+/// Limites do pitch, em graus: abaixo disso a câmera chegaria perto do chão, acima viraria de
+/// ponta-cabeça. Com a câmera afastada, o `follow_player` ainda sobe o mínimo para ela não
+/// entrar no chão.
 const MIN_PITCH_DEGREES: f32 = -10.0;
 const MAX_PITCH_DEGREES: f32 = 60.0;
 
@@ -74,11 +97,19 @@ fn setup_camera(mut commands: Commands) {
         },
         // a posição de verdade vem do `follow_player`, já no primeiro frame
         Transform::default(),
-        related!(Actions<ThirdPersonCamera>[(
-            Action::<Orbit>::new(),
-            // o movimento do mouse já é o deslocamento deste frame, em pixels
-            related!(Bindings[Binding::mouse_motion()]),
-        )]),
+        related!(Actions<ThirdPersonCamera>[
+            (
+                Action::<Orbit>::new(),
+                // o movimento do mouse já é o deslocamento deste frame, em pixels
+                related!(Bindings[Binding::mouse_motion()]),
+            ),
+            (
+                Action::<Zoom>::new(),
+                // a roda dá um Vec2 (x = lados, y = vertical); o `SwizzleAxis` põe o y no lugar
+                // do x, que é o que uma ação `f32` lê
+                related!(Bindings[(Binding::mouse_wheel(), SwizzleAxis::YXZ)]),
+            ),
+        ]),
     ));
 }
 
@@ -94,6 +125,14 @@ fn orbit_camera(orbit: Single<&Action<Orbit>>, mut camera: Single<&mut ThirdPers
         MIN_PITCH_DEGREES.to_radians(),
         MAX_PITCH_DEGREES.to_radians(),
     );
+}
+
+/// Aplica a rolagem da roda do mouse à distância da câmera.
+fn zoom_camera(zoom: Single<&Action<Zoom>>, mut camera: Single<&mut ThirdPersonCamera>) {
+    // já é a rolagem do frame, em linhas (o Enhanced Input converte os pixels dos trackpads):
+    // rolar para a frente dá positivo e aproxima
+    let scroll = **zoom.into_inner();
+    camera.distance = (camera.distance - scroll * ZOOM_SPEED).clamp(MIN_DISTANCE, MAX_DISTANCE);
 }
 
 /// Esconde o cursor e o trava na janela, para o mouse girar a câmera sem sair dela.
@@ -123,7 +162,7 @@ fn toggle_cursor(
     }
 }
 
-/// Condição para girar a câmera: só com o cursor travado.
+/// Condição para girar e aproximar a câmera: só com o cursor travado.
 fn cursor_locked(cursor: Single<&CursorOptions, With<PrimaryWindow>>) -> bool {
     cursor.grab_mode != CursorGrabMode::None
 }
@@ -143,9 +182,16 @@ fn follow_player(
         return;
     };
     let target = player.translation + Vec3::Y * settings.look_at_height;
+    // a altura da câmera é target.y + distância · sen(pitch); o menor pitch que a deixa a
+    // `MIN_HEIGHT_ABOVE_FLOOR` do chão é asen((altura mínima − target.y) / distância).
+    // Só o pitch usado aqui sobe, o guardado fica como está: ao aproximar de novo, o −10° volta.
+    let floor_pitch = ((MIN_HEIGHT_ABOVE_FLOOR - target.y) / settings.distance)
+        .clamp(-1.0, 1.0)
+        .asin();
+    let pitch = settings.pitch.max(floor_pitch);
     // primeiro inclina para cima em volta do X (o `-pitch` leva o +Z para cima), depois gira
     // em volta do Y: o +Z vira (sen yaw · cos pitch, sen pitch, cos yaw · cos pitch)
-    let rotation = Quat::from_euler(EulerRot::YXZ, settings.yaw, -settings.pitch, 0.0);
+    let rotation = Quat::from_euler(EulerRot::YXZ, settings.yaw, -pitch, 0.0);
     let offset = rotation * Vec3::Z * settings.distance;
     *transform = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
 }
