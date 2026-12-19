@@ -11,11 +11,14 @@ use bevy_tnua::builtins::{
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
+mod animation;
 mod input;
 
+use animation::PlayerAnimationPlugin;
 use input::{Dodge, Jump, Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem e o faz andar, pular e esquivar com o controle do Tnua.
+/// Plugin do jogador: cria o personagem, o faz andar, pular e esquivar com o controle do Tnua
+/// e anima o modelo.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -26,6 +29,8 @@ impl Plugin for PlayerPlugin {
             TnuaAvian3dPlugin::new(FixedUpdate),
             // ações de input (mover, pular, esquivar)
             PlayerInputPlugin,
+            // animações do modelo (parado e correndo)
+            PlayerAnimationPlugin,
         ))
         .add_systems(Startup, spawn_player)
         // `walk` começa a alimentação das ações do frame, então roda antes de `jump` e `dodge`
