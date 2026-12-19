@@ -4,6 +4,10 @@ use bevy_tnua::builtins::{TnuaBuiltinWalk, TnuaBuiltinWalkConfig};
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
+mod input;
+
+use input::{PlayerInputPlugin, player_actions};
+
 /// Plugin do jogador: cria o personagem e o mantém de pé com o controle do Tnua.
 pub struct PlayerPlugin;
 
@@ -13,6 +17,8 @@ impl Plugin for PlayerPlugin {
             // controle do Tnua e a ponte com o Avian, no mesmo schedule da física
             TnuaControllerPlugin::<ControlScheme>::new(FixedUpdate),
             TnuaAvian3dPlugin::new(FixedUpdate),
+            // ações de input (mover, pular, esquivar)
+            PlayerInputPlugin,
         ))
         .add_systems(Startup, spawn_player)
         .add_systems(Update, stand_still.in_set(TnuaUserControlsSystems));
@@ -61,6 +67,8 @@ fn spawn_player(
         })),
         // sensor que procura o chão embaixo do personagem
         TnuaAvian3dSensorShape(Collider::cylinder(CAPSULE_RADIUS - 0.01, 0.0)),
+        // as ações de input e suas teclas
+        player_actions(),
         // nasce 4 metros acima do chão
         Transform::from_xyz(0.0, 4.0, 0.0),
     ));
