@@ -29,7 +29,7 @@ impl Plugin for PlayerPlugin {
             TnuaAvian3dPlugin::new(FixedUpdate),
             // ações de input (mover, pular, esquivar)
             PlayerInputPlugin,
-            // animações do modelo (parado e correndo)
+            // animações do modelo (parado, correndo e rolando na esquiva)
             PlayerAnimationPlugin,
         ))
         .add_systems(Startup, spawn_player)
