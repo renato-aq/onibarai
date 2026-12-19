@@ -30,7 +30,7 @@ pub(super) struct Jump;
 /// Esquivar: botão (apertado ou não).
 #[derive(InputAction)]
 #[action_output(bool)]
-struct Dodge;
+pub(super) struct Dodge;
 
 /// As ações do jogador e suas teclas, para colocar na entidade do jogador.
 pub(super) fn player_actions() -> impl Bundle {

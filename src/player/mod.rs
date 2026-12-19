@@ -1,17 +1,20 @@
+use std::time::Duration;
+
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::Action;
 use bevy_tnua::builtins::{
-    TnuaBuiltinJump, TnuaBuiltinJumpConfig, TnuaBuiltinWalk, TnuaBuiltinWalkConfig,
+    TnuaBuiltinDash, TnuaBuiltinDashConfig, TnuaBuiltinJump, TnuaBuiltinJumpConfig,
+    TnuaBuiltinWalk, TnuaBuiltinWalkConfig,
 };
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
 mod input;
 
-use input::{Jump, Move, PlayerInputPlugin, player_actions};
+use input::{Dodge, Jump, Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem e o faz andar e pular com o controle do Tnua.
+/// Plugin do jogador: cria o personagem e o faz andar, pular e esquivar com o controle do Tnua.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -24,8 +27,11 @@ impl Plugin for PlayerPlugin {
             PlayerInputPlugin,
         ))
         .add_systems(Startup, spawn_player)
-        // `walk` começa a alimentação das ações do frame, então roda antes de `jump`
-        .add_systems(Update, (walk, jump).chain().in_set(TnuaUserControlsSystems));
+        // `walk` começa a alimentação das ações do frame, então roda antes de `jump` e `dodge`
+        .add_systems(
+            Update,
+            (walk, jump, dodge).chain().in_set(TnuaUserControlsSystems),
+        );
     }
 }
 
@@ -33,12 +39,17 @@ impl Plugin for PlayerPlugin {
 #[derive(Component)]
 pub struct Player;
 
-/// Os movimentos que o personagem sabe fazer: andar (a "base") e pular (uma ação).
+/// Os movimentos que o personagem sabe fazer: andar (a "base"), pular e dar um dash (ações).
 #[derive(TnuaScheme)]
 #[scheme(basis = TnuaBuiltinWalk)]
 enum ControlScheme {
     Jump(TnuaBuiltinJump),
+    Dash(TnuaBuiltinDash),
 }
+
+/// Recarga da esquiva: só dá para esquivar de novo quando o timer termina.
+#[derive(Component)]
+struct DodgeCooldown(Timer);
 
 // tamanho da cápsula: raio 0.5 e 1.0 de parte reta, 2.0 de altura no total
 const CAPSULE_RADIUS: f32 = 0.5;
@@ -50,6 +61,15 @@ const WALK_SPEED: f32 = 5.0;
 /// Altura do pulo, em metros (do centro do personagem parado até o centro no topo do pulo).
 const JUMP_HEIGHT: f32 = 2.5;
 
+/// Distância da esquiva, em metros.
+const DODGE_DISTANCE: f32 = 4.0;
+
+/// Velocidade durante a esquiva, em metros por segundo.
+const DODGE_SPEED: f32 = 20.0;
+
+/// Tempo de recarga depois de uma esquiva.
+const DODGE_COOLDOWN: Duration = Duration::from_millis(600);
+
 /// Cria o jogador: uma cápsula azulada que nasce no alto e cai até o chão.
 fn spawn_player(
     mut commands: Commands,
@@ -57,6 +77,10 @@ fn spawn_player(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut configs: ResMut<Assets<ControlSchemeConfig>>,
 ) {
+    // a recarga começa terminada, para a primeira esquiva já estar disponível
+    let mut dodge_cooldown = Timer::new(DODGE_COOLDOWN, TimerMode::Once);
+    dodge_cooldown.finish();
+
     // cápsula (o modelo de verdade vem no bloco 5)
     commands.spawn((
         Player,
@@ -82,14 +106,31 @@ fn spawn_player(
                 height: JUMP_HEIGHT,
                 ..default()
             },
+            dash: TnuaBuiltinDashConfig {
+                // a direção chega com tamanho 1, então a distância é este multiplicador
+                horizontal_distance: DODGE_DISTANCE,
+                speed: DODGE_SPEED,
+                // no fim do dash freia até a velocidade de andar
+                brake_to_speed: WALK_SPEED,
+                // sem tolerância: apertar no ar não guarda a esquiva para quando pousar
+                input_buffer_time: 0.0,
+                ..default()
+            },
         })),
         // sensor que procura o chão embaixo do personagem
         TnuaAvian3dSensorShape(Collider::cylinder(CAPSULE_RADIUS - 0.01, 0.0)),
+        DodgeCooldown(dodge_cooldown),
         // as ações de input e suas teclas
         player_actions(),
         // nasce 4 metros acima do chão
         Transform::from_xyz(0.0, 4.0, 0.0),
     ));
+}
+
+/// Converte o valor de `Move` numa direção do mundo: x do input vira X, y do input vira -Z
+/// (W anda para longe da câmera); limita o tamanho a 1 para a diagonal não ser mais rápida.
+fn move_direction(input: Vec2) -> Vec3 {
+    Vec3::new(input.x, 0.0, -input.y).clamp_length_max(1.0)
 }
 
 /// Manda a cada frame o comando de andar do Tnua, a partir do valor da ação `Move`.
@@ -100,10 +141,9 @@ fn walk(
     let Ok(mut controller) = query.single_mut() else {
         return;
     };
-    // direções do mundo: x do input vira X, y do input vira -Z (W anda para longe da câmera);
-    // limita o tamanho a 1 para a diagonal não ser mais rápida
-    let input = **movement.into_inner();
-    let direction = Vec3::new(input.x, 0.0, -input.y).clamp_length_max(1.0);
+    let direction = move_direction(**movement.into_inner());
+    // começa a alimentação das ações deste frame: `jump` e `dodge` dão `action(...)`,
+    // então precisam rodar depois deste sistema (o `.chain()` no plugin garante isso)
     controller.initiate_action_feeding();
     controller.basis = TnuaBuiltinWalk {
         // sem input: direção zero, o personagem para e fica de pé
@@ -126,4 +166,54 @@ fn jump(
     if **jump.into_inner() {
         controller.action(ControlScheme::Jump(Default::default()));
     }
+}
+
+/// Manda o comando de dash do Tnua enquanto a ação `Dodge` estiver acionada e a recarga tiver acabado.
+fn dodge(
+    mut query: Query<
+        (
+            &mut TnuaController<ControlScheme>,
+            &Transform,
+            &mut DodgeCooldown,
+        ),
+        With<Player>,
+    >,
+    dodge: Single<&Action<Dodge>>,
+    movement: Single<&Action<Move>>,
+    time: Res<Time>,
+) {
+    let Ok((mut controller, transform, mut cooldown)) = query.single_mut() else {
+        return;
+    };
+    // enquanto o dash acontece o timer fica zerado: a recarga conta a partir do fim da esquiva
+    if controller.action_discriminant() == Some(ControlSchemeActionDiscriminant::Dash) {
+        cooldown.0.reset();
+    } else {
+        cooldown.0.tick(time.delta());
+    }
+
+    if !**dodge.into_inner() {
+        return;
+    }
+    // durante o pulo não esquiva: o Tnua ainda considera o personagem "no chão" no primeiro e
+    // no último ~1 m do pulo, e o dash cancelaria o pulo no ar. O pulo só termina ao pousar.
+    // (`ControlSchemeActionDiscriminant` é gerado pelo `#[derive(TnuaScheme)]`)
+    let jumping = controller.action_discriminant() == Some(ControlSchemeActionDiscriminant::Jump);
+    if jumping || !cooldown.0.is_finished() {
+        // finge que alimentou: assim, segurar a tecla até o pulo ou a recarga acabar
+        // não dispara outro dash
+        controller.action_fake(ControlSchemeActionDiscriminant::Dash);
+        return;
+    }
+    // na direção do movimento; parado, para a frente do personagem (o -Z dele, no plano XZ)
+    let direction = Dir3::new(move_direction(**movement.into_inner()))
+        .or_else(|_| Dir3::new(transform.forward().with_y(0.0)))
+        .unwrap_or(Dir3::NEG_Z);
+    // segurar a tecla não repete o dash: o Tnua só começa a ação de novo depois de soltar.
+    // o padrão (`allow_in_air: false`) só deixa esquivar do chão
+    controller.action(ControlScheme::Dash(TnuaBuiltinDash {
+        displacement: *direction,
+        desired_forward: Some(direction),
+        ..default()
+    }));
 }
