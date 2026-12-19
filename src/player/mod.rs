@@ -12,13 +12,15 @@ use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
 mod animation;
+mod attack;
 mod input;
 
 use animation::PlayerAnimationPlugin;
+use attack::{AttackState, PlayerAttackPlugin};
 use input::{Dodge, Jump, Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem, o faz andar, pular e esquivar com o controle do Tnua
-/// e anima o modelo.
+/// Plugin do jogador: cria o personagem, o faz andar, pular e esquivar com o controle do Tnua,
+/// atacar e anima o modelo.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -27,10 +29,12 @@ impl Plugin for PlayerPlugin {
             // controle do Tnua e a ponte com o Avian, no mesmo schedule da física
             TnuaControllerPlugin::<ControlScheme>::new(FixedUpdate),
             TnuaAvian3dPlugin::new(FixedUpdate),
-            // ações de input (mover, pular, esquivar)
+            // ações de input (mover, pular, esquivar, atacar)
             PlayerInputPlugin,
             // animações do modelo (parado, correndo e rolando na esquiva)
             PlayerAnimationPlugin,
+            // ataque com recarga (por enquanto só registra no log)
+            PlayerAttackPlugin,
         ))
         .add_systems(Startup, spawn_player)
         // `walk` começa a alimentação das ações do frame, então roda antes de `jump` e `dodge`
@@ -142,6 +146,8 @@ fn spawn_player(
         // sensor que procura o chão embaixo do personagem
         TnuaAvian3dSensorShape(Collider::cylinder(CAPSULE_RADIUS - 0.01, 0.0)),
         DodgeCooldown(dodge_cooldown),
+        // recarga e tempo desde o último ataque
+        AttackState::new(),
         // as ações de input e suas teclas
         player_actions(),
         // nasce 4 metros acima do chão
