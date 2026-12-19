@@ -1,3 +1,4 @@
+use avian3d::prelude::*;
 use bevy::prelude::*;
 
 /// Plugin do jogador: por enquanto, só cria o cubo que representa o jogador.
@@ -13,7 +14,7 @@ impl Plugin for PlayerPlugin {
 #[derive(Component)]
 pub struct Player;
 
-/// Cria o jogador: um cubo azulado apoiado no chão, na origem.
+/// Cria o jogador: um cubo azulado que nasce no alto e cai até o chão.
 fn spawn_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -24,6 +25,11 @@ fn spawn_player(
         Player,
         Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
         MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
-        Transform::from_xyz(0.0, 0.5, 0.0),
+        // corpo dinâmico: sofre gravidade e colisões
+        RigidBody::Dynamic,
+        // colisor do mesmo tamanho da malha
+        Collider::cuboid(1.0, 1.0, 1.0),
+        // nasce 4 metros acima do chão
+        Transform::from_xyz(0.0, 4.0, 0.0),
     ));
 }
