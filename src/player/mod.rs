@@ -1,14 +1,15 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use bevy_enhanced_input::prelude::Action;
 use bevy_tnua::builtins::{TnuaBuiltinWalk, TnuaBuiltinWalkConfig};
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
 mod input;
 
-use input::{PlayerInputPlugin, player_actions};
+use input::{Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem e o mantém de pé com o controle do Tnua.
+/// Plugin do jogador: cria o personagem e o faz andar com o controle do Tnua.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -21,7 +22,7 @@ impl Plugin for PlayerPlugin {
             PlayerInputPlugin,
         ))
         .add_systems(Startup, spawn_player)
-        .add_systems(Update, stand_still.in_set(TnuaUserControlsSystems));
+        .add_systems(Update, walk.in_set(TnuaUserControlsSystems));
     }
 }
 
@@ -37,6 +38,9 @@ enum ControlScheme {}
 // tamanho da cápsula: raio 0.5 e 1.0 de parte reta, 2.0 de altura no total
 const CAPSULE_RADIUS: f32 = 0.5;
 const CAPSULE_LENGTH: f32 = 1.0;
+
+/// Velocidade máxima de andar, em metros por segundo.
+const WALK_SPEED: f32 = 5.0;
 
 /// Cria o jogador: uma cápsula azulada que nasce no alto e cai até o chão.
 fn spawn_player(
@@ -54,14 +58,16 @@ fn spawn_player(
         RigidBody::Dynamic,
         // colisor do mesmo tamanho da malha
         Collider::capsule(CAPSULE_RADIUS, CAPSULE_LENGTH),
-        // trava a rotação para o personagem não tombar
-        LockedAxes::ROTATION_LOCKED,
+        // trava a rotação para o personagem não tombar, mas deixa virar em torno do Y
+        LockedAxes::ROTATION_LOCKED.unlock_rotation_y(),
         // o controle do Tnua, que recebe os comandos de movimento
         TnuaController::<ControlScheme>::default(),
         TnuaConfig::<ControlScheme>(configs.add(ControlSchemeConfig {
             basis: TnuaBuiltinWalkConfig {
                 // flutua 1.5 acima do chão: um pouco mais que o 1.0 do centro até a base
                 float_height: 1.5,
+                // velocidade quando o movimento desejado tem tamanho 1
+                speed: WALK_SPEED,
                 ..default()
             },
         })),
@@ -74,15 +80,23 @@ fn spawn_player(
     ));
 }
 
-/// Manda a cada frame o comando de "ficar parado", para o Tnua manter o personagem de pé.
-fn stand_still(mut query: Query<&mut TnuaController<ControlScheme>, With<Player>>) {
+/// Manda a cada frame o comando de andar do Tnua, a partir do valor da ação `Move`.
+fn walk(
+    mut query: Query<&mut TnuaController<ControlScheme>, With<Player>>,
+    movement: Single<&Action<Move>>,
+) {
     let Ok(mut controller) = query.single_mut() else {
         return;
     };
+    // direções do mundo: x do input vira X, y do input vira -Z (W anda para longe da câmera);
+    // limita o tamanho a 1 para a diagonal não ser mais rápida
+    let input = **movement.into_inner();
+    let direction = Vec3::new(input.x, 0.0, -input.y).clamp_length_max(1.0);
     controller.initiate_action_feeding();
-    // sem input ainda: velocidade desejada zero
     controller.basis = TnuaBuiltinWalk {
-        desired_motion: Vec3::ZERO,
-        ..default()
+        // sem input: direção zero, o personagem para e fica de pé
+        desired_motion: direction,
+        // vira para onde anda; sem input fica `None` e mantém a direção atual
+        desired_forward: Dir3::new(direction).ok(),
     };
 }

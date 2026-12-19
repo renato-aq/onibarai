@@ -20,7 +20,7 @@ impl Plugin for PlayerInputPlugin {
 /// Andar: eixo 2D (x = lados, y = frente/trás).
 #[derive(InputAction)]
 #[action_output(Vec2)]
-struct Move;
+pub(super) struct Move;
 
 /// Pular: botão (apertado ou não).
 #[derive(InputAction)]
