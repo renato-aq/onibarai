@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy_enhanced_input::prelude::*;
 
 mod camera;
 mod player;
@@ -17,6 +18,8 @@ fn main() {
             }),
             ..default()
         }))
+        // plugins de terceiros usados por mais de um domínio; vêm antes dos nossos
+        .add_plugins(EnhancedInputPlugin)
         .add_plugins((WorldPlugin, CameraPlugin, PlayerPlugin))
         .run();
 }

@@ -88,6 +88,8 @@ fn spawn_player(
         MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
         // corpo dinâmico: sofre gravidade e colisões
         RigidBody::Dynamic,
+        // suaviza a posição entre os passos fixos da física, para a câmera não tremer
+        TransformInterpolation,
         // colisor do mesmo tamanho da malha
         Collider::capsule(CAPSULE_RADIUS, CAPSULE_LENGTH),
         // trava a rotação para o personagem não tombar, mas deixa virar em torno do Y
@@ -127,21 +129,37 @@ fn spawn_player(
     ));
 }
 
-/// Converte o valor de `Move` numa direção do mundo: x do input vira X, y do input vira -Z
-/// (W anda para longe da câmera); limita o tamanho a 1 para a diagonal não ser mais rápida.
-fn move_direction(input: Vec2) -> Vec3 {
-    Vec3::new(input.x, 0.0, -input.y).clamp_length_max(1.0)
+/// Só o giro horizontal (em volta do Y) da câmera, sem a inclinação dela.
+/// Sem câmera, não gira nada: o movimento segue os eixos do mundo.
+/// Nos sistemas do `Update` a `Transform` da câmera ainda é a do fim do frame anterior (ela é
+/// posicionada no `PostUpdate`): um frame de atraso que não faz diferença para a direção.
+fn camera_yaw(camera: Option<&Transform>) -> Quat {
+    camera.map_or(Quat::IDENTITY, |transform| {
+        // na ordem YXZ o primeiro ângulo é o giro em volta do Y; o pitch e o roll ficam de fora
+        let (yaw, _, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        Quat::from_rotation_y(yaw)
+    })
+}
+
+/// Converte o valor de `Move` numa direção do mundo, relativa à câmera: y do input anda para
+/// a frente dela (W para longe da câmera) e x para os lados (D para a direita dela).
+/// Limita o tamanho a 1 para a diagonal não ser mais rápida.
+fn move_direction(input: Vec2, camera_yaw: Quat) -> Vec3 {
+    // a frente de uma câmera sem giro é o -Z e a direita é o +X
+    (camera_yaw * Vec3::new(input.x, 0.0, -input.y)).clamp_length_max(1.0)
 }
 
 /// Manda a cada frame o comando de andar do Tnua, a partir do valor da ação `Move`.
 fn walk(
     mut query: Query<&mut TnuaController<ControlScheme>, With<Player>>,
     movement: Single<&Action<Move>>,
+    camera: Query<&Transform, With<Camera3d>>,
 ) {
     let Ok(mut controller) = query.single_mut() else {
         return;
     };
-    let direction = move_direction(**movement.into_inner());
+    let yaw = camera_yaw(camera.single().ok());
+    let direction = move_direction(**movement.into_inner(), yaw);
     // começa a alimentação das ações deste frame: `jump` e `dodge` dão `action(...)`,
     // então precisam rodar depois deste sistema (o `.chain()` no plugin garante isso)
     controller.initiate_action_feeding();
@@ -180,6 +198,8 @@ fn dodge(
     >,
     dodge: Single<&Action<Dodge>>,
     movement: Single<&Action<Move>>,
+    // o jogador não tem `Camera3d`: o `Without` só deixa explícito que são entidades diferentes
+    camera: Query<&Transform, (With<Camera3d>, Without<Player>)>,
     time: Res<Time>,
 ) {
     let Ok((mut controller, transform, mut cooldown)) = query.single_mut() else {
@@ -206,7 +226,8 @@ fn dodge(
         return;
     }
     // na direção do movimento; parado, para a frente do personagem (o -Z dele, no plano XZ)
-    let direction = Dir3::new(move_direction(**movement.into_inner()))
+    let yaw = camera_yaw(camera.single().ok());
+    let direction = Dir3::new(move_direction(**movement.into_inner(), yaw))
         .or_else(|_| Dir3::new(transform.forward().with_y(0.0)))
         .unwrap_or(Dir3::NEG_Z);
     // segurar a tecla não repete o dash: o Tnua só começa a ação de novo depois de soltar.

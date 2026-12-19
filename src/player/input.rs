@@ -4,13 +4,13 @@ use bevy_enhanced_input::prelude::*;
 use super::Player;
 
 /// Plugin das ações de input do jogador: registra o contexto e reage às ações.
+/// O `EnhancedInputPlugin` é adicionado no `main.rs`, antes deste.
 pub(super) struct PlayerInputPlugin;
 
 impl Plugin for PlayerInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(EnhancedInputPlugin)
-            // o próprio `Player` é o contexto de input (não precisamos trocar de contexto)
-            .add_input_context::<Player>()
+        // o próprio `Player` é o contexto de input (não precisamos trocar de contexto)
+        app.add_input_context::<Player>()
             .add_observer(log_jump)
             .add_observer(log_dodge)
             .add_systems(Update, log_move);
