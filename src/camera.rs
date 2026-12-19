@@ -1,9 +1,11 @@
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused};
 use bevy_enhanced_input::prelude::*;
 
 use crate::player::Player;
 
 /// Plugin da câmera: uma câmera em terceira pessoa que segue o jogador e gira com o mouse.
+/// Também cuida do cursor: escondido e travado na janela enquanto se joga.
 /// O `EnhancedInputPlugin` é adicionado no `main.rs`, antes deste.
 pub struct CameraPlugin;
 
@@ -11,8 +13,11 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         // a própria câmera é o contexto de input dela, como o `Player` no jogador
         app.add_input_context::<ThirdPersonCamera>()
-            .add_systems(Startup, setup_camera)
-            .add_systems(Update, orbit_camera)
+            .add_systems(Startup, (setup_camera, lock_cursor))
+            .add_systems(
+                Update,
+                (toggle_cursor, orbit_camera.run_if(cursor_locked)).chain(),
+            )
             // no `PostUpdate`, a física e o Tnua (no passo fixo) e a suavização do Avian já
             // rodaram; e antes da propagação, para a `GlobalTransform` da câmera sair neste frame
             .add_systems(
@@ -89,6 +94,38 @@ fn orbit_camera(orbit: Single<&Action<Orbit>>, mut camera: Single<&mut ThirdPers
         MIN_PITCH_DEGREES.to_radians(),
         MAX_PITCH_DEGREES.to_radians(),
     );
+}
+
+/// Esconde o cursor e o trava na janela, para o mouse girar a câmera sem sair dela.
+fn lock_cursor(mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
+    // `Locked` prende o cursor num ponto; onde não há suporte (X11) o Bevy cai para `Confined`.
+    // O contrário não serve: no macOS o `Confined` não existe e vira `None`.
+    cursor.grab_mode = CursorGrabMode::Locked;
+    cursor.visible = false;
+}
+
+/// Esc solta o cursor; um clique esquerdo na janela, com ele solto, trava de novo.
+/// Perder o foco (alt-tab, cmd-tab) também solta, para o estado bater com o do sistema.
+fn toggle_cursor(
+    mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut focus: MessageReader<WindowFocused>,
+) {
+    let lost_focus = focus.read().any(|event| !event.focused);
+    if keys.just_pressed(KeyCode::Escape) || lost_focus {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
+    } else if cursor.grab_mode == CursorGrabMode::None && mouse.just_pressed(MouseButton::Left) {
+        // o `ButtonInput<MouseButton>` só recebe cliques dentro da janela
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+    }
+}
+
+/// Condição para girar a câmera: só com o cursor travado.
+fn cursor_locked(cursor: Single<&CursorOptions, With<PrimaryWindow>>) -> bool {
+    cursor.grab_mode != CursorGrabMode::None
 }
 
 /// Posiciona a câmera em volta do jogador, pelo yaw, pitch e distância, olhando para ele.
