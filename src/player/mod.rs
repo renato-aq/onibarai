@@ -1,3 +1,4 @@
+use std::f32::consts::PI;
 use std::time::Duration;
 
 use avian3d::prelude::*;
@@ -10,11 +11,14 @@ use bevy_tnua::builtins::{
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
+mod animation;
 mod input;
 
+use animation::PlayerAnimationPlugin;
 use input::{Dodge, Jump, Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem e o faz andar, pular e esquivar com o controle do Tnua.
+/// Plugin do jogador: cria o personagem, o faz andar, pular e esquivar com o controle do Tnua
+/// e anima o modelo.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -25,6 +29,8 @@ impl Plugin for PlayerPlugin {
             TnuaAvian3dPlugin::new(FixedUpdate),
             // ações de input (mover, pular, esquivar)
             PlayerInputPlugin,
+            // animações do modelo (parado, correndo e rolando na esquiva)
+            PlayerAnimationPlugin,
         ))
         .add_systems(Startup, spawn_player)
         // `walk` começa a alimentação das ações do frame, então roda antes de `jump` e `dodge`
@@ -55,6 +61,20 @@ struct DodgeCooldown(Timer);
 const CAPSULE_RADIUS: f32 = 0.5;
 const CAPSULE_LENGTH: f32 = 1.0;
 
+/// Arquivo do modelo do personagem, com a cena 0 do glTF.
+const MODEL_PATH: &str = "models/warrior.gltf";
+
+/// Escala do modelo: o Warrior tem ~2,9 de altura na pose do arquivo, e a cápsula tem 2,0.
+const MODEL_SCALE: f32 = 2.0 / 2.9;
+
+/// Quanto o modelo desce em relação ao centro do jogador: parado, o centro flutua ~1,55 acima
+/// do chão visível (1,5 de flutuação a partir do topo do colisor do chão, que fica em 0,05).
+/// A origem do modelo fica nos pés, então assim os pés encostam no chão.
+const MODEL_OFFSET_Y: f32 = -1.55;
+
+/// Giro do modelo em volta do Y: ele vem olhando para o +Z, e a frente do jogador é o -Z.
+const MODEL_ROTATION_Y: f32 = PI;
+
 /// Velocidade máxima de andar, em metros por segundo.
 const WALK_SPEED: f32 = 5.0;
 
@@ -70,27 +90,27 @@ const DODGE_SPEED: f32 = 20.0;
 /// Tempo de recarga depois de uma esquiva.
 const DODGE_COOLDOWN: Duration = Duration::from_millis(600);
 
-/// Cria o jogador: uma cápsula azulada que nasce no alto e cai até o chão.
+/// Cria o jogador: o Warrior, com uma cápsula invisível de colisor, que nasce no alto e cai até o chão.
 fn spawn_player(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
     mut configs: ResMut<Assets<ControlSchemeConfig>>,
 ) {
     // a recarga começa terminada, para a primeira esquiva já estar disponível
     let mut dodge_cooldown = Timer::new(DODGE_COOLDOWN, TimerMode::Once);
     dodge_cooldown.finish();
 
-    // cápsula (o modelo de verdade vem no bloco 5)
+    // o `Handle` só aponta para o asset: o `AssetServer` carrega o arquivo em segundo plano
+    let model: Handle<WorldAsset> =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(MODEL_PATH));
+
     commands.spawn((
         Player,
-        Mesh3d(meshes.add(Capsule3d::new(CAPSULE_RADIUS, CAPSULE_LENGTH))),
-        MeshMaterial3d(materials.add(Color::srgb_u8(124, 144, 255))),
         // corpo dinâmico: sofre gravidade e colisões
         RigidBody::Dynamic,
         // suaviza a posição entre os passos fixos da física, para a câmera não tremer
         TransformInterpolation,
-        // colisor do mesmo tamanho da malha
+        // colisor de cápsula, invisível: quem aparece é o modelo
         Collider::capsule(CAPSULE_RADIUS, CAPSULE_LENGTH),
         // trava a rotação para o personagem não tombar, mas deixa virar em torno do Y
         LockedAxes::ROTATION_LOCKED.unlock_rotation_y(),
@@ -126,6 +146,15 @@ fn spawn_player(
         player_actions(),
         // nasce 4 metros acima do chão
         Transform::from_xyz(0.0, 4.0, 0.0),
+        // sem malha, o jogador precisa da `Visibility` para o filho visível herdar dela
+        Visibility::default(),
+        // o modelo é filho, só visual: segue a posição e o giro do jogador
+        children![(
+            WorldAssetRoot(model),
+            Transform::from_xyz(0.0, MODEL_OFFSET_Y, 0.0)
+                .with_rotation(Quat::from_rotation_y(MODEL_ROTATION_Y))
+                .with_scale(Vec3::splat(MODEL_SCALE)),
+        )],
     ));
 }
 
