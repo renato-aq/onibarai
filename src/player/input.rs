@@ -25,7 +25,7 @@ pub(super) struct Move;
 /// Pular: botão (apertado ou não).
 #[derive(InputAction)]
 #[action_output(bool)]
-struct Jump;
+pub(super) struct Jump;
 
 /// Esquivar: botão (apertado ou não).
 #[derive(InputAction)]

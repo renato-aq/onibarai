@@ -1,15 +1,17 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::Action;
-use bevy_tnua::builtins::{TnuaBuiltinWalk, TnuaBuiltinWalkConfig};
+use bevy_tnua::builtins::{
+    TnuaBuiltinJump, TnuaBuiltinJumpConfig, TnuaBuiltinWalk, TnuaBuiltinWalkConfig,
+};
 use bevy_tnua::prelude::*;
 use bevy_tnua_avian3d::prelude::*;
 
 mod input;
 
-use input::{Move, PlayerInputPlugin, player_actions};
+use input::{Jump, Move, PlayerInputPlugin, player_actions};
 
-/// Plugin do jogador: cria o personagem e o faz andar com o controle do Tnua.
+/// Plugin do jogador: cria o personagem e o faz andar e pular com o controle do Tnua.
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -22,7 +24,8 @@ impl Plugin for PlayerPlugin {
             PlayerInputPlugin,
         ))
         .add_systems(Startup, spawn_player)
-        .add_systems(Update, walk.in_set(TnuaUserControlsSystems));
+        // `walk` começa a alimentação das ações do frame, então roda antes de `jump`
+        .add_systems(Update, (walk, jump).chain().in_set(TnuaUserControlsSystems));
     }
 }
 
@@ -30,10 +33,12 @@ impl Plugin for PlayerPlugin {
 #[derive(Component)]
 pub struct Player;
 
-/// Os movimentos que o personagem sabe fazer: por enquanto, só andar (a "base").
+/// Os movimentos que o personagem sabe fazer: andar (a "base") e pular (uma ação).
 #[derive(TnuaScheme)]
 #[scheme(basis = TnuaBuiltinWalk)]
-enum ControlScheme {}
+enum ControlScheme {
+    Jump(TnuaBuiltinJump),
+}
 
 // tamanho da cápsula: raio 0.5 e 1.0 de parte reta, 2.0 de altura no total
 const CAPSULE_RADIUS: f32 = 0.5;
@@ -41,6 +46,9 @@ const CAPSULE_LENGTH: f32 = 1.0;
 
 /// Velocidade máxima de andar, em metros por segundo.
 const WALK_SPEED: f32 = 5.0;
+
+/// Altura do pulo, em metros (do centro do personagem parado até o centro no topo do pulo).
+const JUMP_HEIGHT: f32 = 2.5;
 
 /// Cria o jogador: uma cápsula azulada que nasce no alto e cai até o chão.
 fn spawn_player(
@@ -68,6 +76,10 @@ fn spawn_player(
                 float_height: 1.5,
                 // velocidade quando o movimento desejado tem tamanho 1
                 speed: WALK_SPEED,
+                ..default()
+            },
+            jump: TnuaBuiltinJumpConfig {
+                height: JUMP_HEIGHT,
                 ..default()
             },
         })),
@@ -99,4 +111,19 @@ fn walk(
         // vira para onde anda; sem input fica `None` e mantém a direção atual
         desired_forward: Dir3::new(direction).ok(),
     };
+}
+
+/// Manda o comando de pulo do Tnua enquanto a ação `Jump` estiver acionada.
+fn jump(
+    mut query: Query<&mut TnuaController<ControlScheme>, With<Player>>,
+    jump: Single<&Action<Jump>>,
+) {
+    let Ok(mut controller) = query.single_mut() else {
+        return;
+    };
+    // segurar a tecla mantém a ação viva e o pulo fica mais alto; soltar encurta o pulo.
+    // o padrão (`allow_in_air: false`) só deixa pular do chão: no ar não tem pulo duplo
+    if **jump.into_inner() {
+        controller.action(ControlScheme::Jump(Default::default()));
+    }
 }
